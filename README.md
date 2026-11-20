@@ -78,6 +78,9 @@ A test (`manifests_test.go`) holds every pod template under `config/` to it.
 controller as deploymentproxy's service account under the RBAC manifests above. `make image` builds the container image.
 The `Dockerfile`'s build stage is pinned by digest (`golang:1.27-alpine@sha256:...`, #27): a fixed Alpine package
 reaches it when the digest moves to a rebuilt image (`docker buildx imagetools inspect <image>:<tag>` prints it).
+Until one has OpenSSL 3.5.9-r1, the build stage upgrades `libssl3` and `libcrypto3` itself (#29); the security run
+scans the `FROM` image by name, so it still lists their five CVEs (MEDIUM, against the digest) until the digest moves.
+Neither ships: the runtime stage is distroless static and takes only the `CGO_ENABLED=0` binary from the build stage.
 
 The security checks read two files at the root ([tacplus-dev/looper](https://github.com/tacplus-dev/looper), README:
 Security checks): `security-exceptions.yaml`, the findings accepted with a reason, who decided and an expiry (DS-0026,
