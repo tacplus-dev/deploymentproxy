@@ -1,7 +1,7 @@
 # The build image of the 0.2 line of tacplus-dev/deploymentproxy, by digest (#41; #13 on main; looper#71, looper#282):
-# main's pin, tacplus build 20261129-d295f75 of the platform's 2.6 line, with go 1.27.4 (which builds this line's
+# main's pin, tacplus build 20261130-d295f75 of the platform's 2.6 line, with go 1.27.4 (which builds this line's
 # floor, go 1.27.3), make and just, in which the gates (`just gates`, that is `make check`) run without Docker.
 # deploymentproxy is no tacplus project, so it has no tacplus.lock; the build pipeline (looper-build plan) reads this
 # pin the way it reads one, and releases the line from it. A new digest is a change like any other: it lands on the
 # full gates.
-build_image: ghcr.io/tacplus-dev/tacplus/build:20261129-d295f75@sha256:c48d0a8053f354673d6cd159a94aa5c42ff3aa09bf9fb683a733d810ae15c7b0
+build_image: ghcr.io/tacplus-dev/tacplus/build:20261130-d295f75@sha256:f83126b0713f2f3444ca6dd6bb01f648242735bc578d95bc38211f5b9bff0d6c
