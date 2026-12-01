@@ -40,7 +40,11 @@ refused, `Ready=False` and the reason says why (`NotDeploymentNamespace`, `InTen
 - **The tenant namespace** carries `deploymentproxy.tacplus.dev/deployment` and
   `deploymentproxy.tacplus.dev/tid` labels and holds: a RoleBinding making `operator` of the deployment
   namespace `admin` there, and a ResourceQuota from the ConfigMap, always with no load balancers and no node
-  ports. Anything changed or deleted by hand, the namespace included, is put back.
+  ports. For a deployment with readers in the ConfigMap (`readers.deployments.<deployment>`: Users or Groups,
+  its deploy account), also a RoleBinding `deploymentproxy-deploy-reader` giving them the ClusterRole
+  `deploymentproxy-tenant-reader`: read pods, their logs and events, nothing else, for the deployment's
+  post-deploy checks; without readers there is none, and dropping them removes it. Anything changed or deleted
+  by hand, the namespace included, is put back.
 - **No NetworkPolicies:** isolation is the bearer token checked at every door (tacplus's generated
   authorizers), not reachability: a cross-deployment or cross-tenant call is refused by the callee, whatever
   the network lets through
@@ -58,8 +62,8 @@ refused, `Ready=False` and the reason says why (`NotDeploymentNamespace`, `InTen
 | | |
 |---|---|
 | `config/crd` | the `TenantNamespace` CRD (schema, `tid` pattern, CEL immutability rule) |
-| `config/rbac` | deploymentproxy's service account, ClusterRole and binding |
-| `config/manager` | its namespace, Deployment and ConfigMap (reserved tids, quota default and per-deployment overrides) |
+| `config/rbac` | deploymentproxy's service account, ClusterRole and binding, and `deploymentproxy-tenant-reader`, the read-only ClusterRole it binds to a deployment's readers |
+| `config/manager` | its namespace, Deployment and ConfigMap (reserved tids, quota default and per-deployment overrides, per-deployment readers) |
 | `config/deployment-namespace` | the Role the pipeline applies in each deployment namespace: `NAMESPACE=tac-<deployment> envsubst '$NAMESPACE' < config/deployment-namespace/operator.yaml \| kubectl apply -f -` |
 
 Every pod template runs on arm64 nodes (the platform runs arm64 everywhere, GKE Axion): it selects
@@ -72,6 +76,11 @@ A test (`manifests_test.go`) holds every pod template under `config/` to it.
 `make check` runs the gates: gofmt, `go vet`, build, and the tests. The controller tests run a real API server
 ([envtest](https://book.kubebuilder.io/reference/envtest), fetched by `setup-envtest`) with the CRD, and run the
 controller as deploymentproxy's service account under the RBAC manifests above. `make image` builds the container image.
+
+The build is pinned: `build.lock` names the build image by digest (tacplus build 2.6.8), and the build pipeline
+([tacplus-dev/looper#71](https://github.com/tacplus-dev/looper/issues/71)) runs `just gates` (`make check`) in it,
+without Docker, with its security checks. To move the pin, change the digest in `build.lock` to the new image's
+(`docker buildx imagetools inspect <image>:<tag>` prints it): a change like any other, landed on the full gates.
 
 ## Releasing
 
