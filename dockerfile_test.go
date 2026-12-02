@@ -2,6 +2,8 @@ package deploymentproxy
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -100,5 +102,67 @@ func TestDockerfileBuildStageOpenSSL(t *testing.T) {
 	}
 	if want := "COPY --from=build /deploymentproxy /deploymentproxy"; len(copies) != 1 || copies[0] != want {
 		t.Errorf("the runtime stage copies %q from the build stage, want only %q", copies, want)
+	}
+}
+
+// TestDockerfileBuildStageBuilds builds the binary the way the Dockerfile's build stage does, without Docker (#62):
+// in a tree holding only what the stage copies before its `go build`, statically (CGO_ENABLED=0), for both of the
+// image's platforms. It is the gates' part of what ci.yml's `make image` checked on every pull request: a source the
+// stage does not copy, or a dependency on cgo, fails here rather than at a release's image build. The bases (their
+// pull and the build stage's `apk upgrade`) are the release's alone to build.
+func TestDockerfileBuildStageBuilds(t *testing.T) {
+	b, err := os.ReadFile("Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	build := regexp.MustCompile(`^RUN CGO_ENABLED=0 GOOS=\$TARGETOS GOARCH=\$TARGETARCH go build (.*) -o \S+ (\./\S+)$`)
+	var flags []string
+	pkg := ""
+	stage := -1
+	for _, line := range strings.Split(string(b), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		switch {
+		case fields[0] == "FROM":
+			stage++
+		case stage != 0:
+		case fields[0] == "COPY":
+			if len(fields) < 3 || strings.HasPrefix(fields[1], "--") {
+				t.Fatalf("build stage: %q: want COPY <source>... <destination>", line)
+			}
+			for _, src := range fields[1 : len(fields)-1] {
+				if err := os.CopyFS(filepath.Join(dir, src), os.DirFS(src)); err != nil {
+					info, statErr := os.Stat(src)
+					if statErr != nil || info.IsDir() {
+						t.Fatalf("build stage: %q: %v", line, err)
+					}
+					data, err := os.ReadFile(src)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(dir, src), data, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		case build.MatchString(line):
+			m := build.FindStringSubmatch(line)
+			flags, pkg = strings.Fields(m[1]), m[2]
+		}
+	}
+	if pkg == "" {
+		t.Fatalf("the Dockerfile's build stage has no line matching %q", build)
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		args := append(append([]string{"build"}, flags...), "-o", filepath.Join(t.TempDir(), "deploymentproxy"), pkg)
+		cmd := exec.Command("go", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch, "GOFLAGS=-mod=readonly")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("linux/%s: go %s in the build stage's tree: %v\n%s", arch, strings.Join(args, " "), err, out)
+		}
 	}
 }
