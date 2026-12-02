@@ -1,0 +1,23 @@
+the local build of deploymentproxy e101087, the gates full on base dd492ee, in the build image it pins, on this looper VM: its full log is /var/lib/looper-cache/work/deploymentproxy/runs/20261202T202028Z-issue-62/builds/20261202T203016Z-246497484.log
+it is waiting for a build slot: all 2 of this looper VM's (LOOPER_VM_BUILDS) are taken: looper#373 8d12518, fleet-seatrials#96 2c527b7
+[2026-12-02T20:40:18Z] waiting for the local build's verdict: running since 10m
+[2026-12-02T20:50:18Z] waiting for the local build's verdict: running since 20m
+[2026-12-02T21:00:18Z] waiting for the local build's verdict: running since 30m
+[2026-12-02T21:10:18Z] waiting for the local build's verdict: running since 40m
+[2026-12-02T21:20:18Z] waiting for the local build's verdict: running since 50m
+[2026-12-02T21:30:18Z] waiting for the local build's verdict: running since 1h
+[2026-12-02T21:40:18Z] waiting for the local build's verdict: running since 1h10m
+[2026-12-02T21:50:18Z] waiting for the local build's verdict: running since 1h20m
+[2026-12-02T22:00:18Z] waiting for the local build's verdict: running since 1h30m
+[2026-12-02T22:10:18Z] waiting for the local build's verdict: running since 1h40m
+[2026-12-02T22:20:18Z] waiting for the local build's verdict: running since 1h50m
+[2026-12-02T22:30:18Z] waiting for the local build's verdict: running since 2h
+[2026-12-02T22:40:18Z] waiting for the local build's verdict: running since 2h10m
+[2026-12-02T22:50:19Z] waiting for the local build's verdict: running since 2h21m
+[2026-12-02T23:00:19Z] waiting for the local build's verdict: running since 2h31m
+it took build slot 1 of 2 after 9254s waiting
+verdict: success: the gates full passed
+remote: 
+remote: Create a pull request for 'looper/mr-deploymentproxy-62' on GitHub by visiting:        
+remote:      https://github.com/tacplus-dev/deploymentproxy/pull/new/looper/mr-deploymentproxy-62        
+remote: 
