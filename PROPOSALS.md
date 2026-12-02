@@ -68,6 +68,11 @@ the looper then marks it `promoted` or `declined` here with the date.
   (`golang:1.27-alpine`) was first built for linux/amd64 and linux/arm64 by a member's dry run or by the next
   tag. A `docker buildx build --platform linux/amd64,linux/arm64` job in `ci.yml` (no push), on pushes that touch
   the `Dockerfile`, `go.mod` or `go.sum`, would catch a broken image at the pull request instead of at release.
+  Since #62 (2026-12-02) the gates build the build stage's binary as the `Dockerfile` does, without Docker
+  (`TestDockerfileBuildStageBuilds`: only the stage's COPY sources, CGO_ENABLED=0, linux/amd64 and linux/arm64),
+  and `ci.yml`'s `make image` goes with GitHub Actions; what is still built first at release is the bases' part
+  (their pull, the build stage's `apk upgrade`). An image build in the build pipeline (tacplus-dev/build) on such
+  pushes, no push of its own, would cover it.
 - **A typo in a deployment's name in the config grants nothing, silently** (2026-11-28, #39): neither
   `quota.deployments` nor `readers.deployments` checks its keys, so a misspelt deployment gets the default
   quota or no reader binding and nothing says so (the fleet's `tenants/pods-ready` would then wait on
