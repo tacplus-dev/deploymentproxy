@@ -74,7 +74,7 @@ A test (`manifests_test.go`) holds every pod template under `config/` to it.
 ## Build and test
 
 `make check` runs the gates: gofmt, `go vet`, build, and the tests. The controller tests run a real API server
-([envtest](https://book.kubebuilder.io/reference/envtest), fetched by `setup-envtest`) with the CRD, and run the
+([envtest](https://book.kubebuilder.io/reference/envtest), fetched by `setup-envtest` into `bin/envtest`, which git ignores) with the CRD, and run the
 controller as deploymentproxy's service account under the RBAC manifests above. `make image` builds the container image.
 The `Dockerfile`'s build stage is pinned by digest (`golang:1.27-alpine@sha256:...`, #27): a fixed Alpine package
 reaches it when the digest moves to a rebuilt image (`docker buildx imagetools inspect <image>:<tag>` prints it).
