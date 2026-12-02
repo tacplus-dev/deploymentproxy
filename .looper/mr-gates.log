@@ -1,0 +1,8 @@
+the local build of deploymentproxy e341aad, the gates full on base dd492ee, in the build image it pins, on this looper VM: its full log is /var/lib/looper-cache/work/deploymentproxy/runs/20261202T162341Z-issue-59/builds/20261202T173510Z-714423908.log
+it is waiting for a build slot: all 2 of this looper VM's (LOOPER_VM_BUILDS) are taken: eventbus#58 74e0797, operator#75 f0f60ee
+it took build slot 2 of 2 after 40s waiting
+verdict: success: the gates full passed
+remote: 
+remote: Create a pull request for 'looper/mr-deploymentproxy-59' on GitHub by visiting:        
+remote:      https://github.com/tacplus-dev/deploymentproxy/pull/new/looper/mr-deploymentproxy-59        
+remote: 
