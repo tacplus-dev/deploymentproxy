@@ -167,7 +167,7 @@ A test (`manifests_test.go`) holds every pod template under `config/` to it.
 ## Build and test
 
 `make check` runs the gates: gofmt, `go vet`, build, and the tests. The controller tests run a real API server
-([envtest](https://book.kubebuilder.io/reference/envtest), fetched by `setup-envtest`) with the CRD, and run the
+([envtest](https://book.kubebuilder.io/reference/envtest), fetched by `setup-envtest` into `bin/envtest`, which git ignores) with the CRD, and run the
 controllers as deploymentproxy's service account under the RBAC manifests above. envtest runs no kubelet, so
 the PodFault tests check the API side (pods deleted, images patched and put back), not containers restarting. `make image` builds the container image.
 
