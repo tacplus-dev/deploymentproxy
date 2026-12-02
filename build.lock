@@ -3,4 +3,4 @@
 # that is `make check`) run without Docker. deploymentproxy is no tacplus project, so it has no tacplus.lock; the
 # build pipeline (looper-build plan) reads this pin the way it reads one. A new digest is a change like any other:
 # it lands on the full gates.
-build_image: ghcr.io/tacplus-dev/tacplus/build:20261201-7b5a97d@sha256:2b40f0b31b3143153bfb13f19f61bf5f591184687a846fe4662e4d34ec249911
+build_image: ghcr.io/tacplus-dev/tacplus/build:20261202-7b5a97d@sha256:94122edc10408bb0805862dad60b83c5a0be4255c35389d42c23618a37090118
