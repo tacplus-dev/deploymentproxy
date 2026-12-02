@@ -28,3 +28,7 @@ Append-only: add entries at the end, never edit or remove one (CI enforces it). 
 - 2026-11-29 looper issue Pinned images behind their lines: relock (build.lock: ghcr.io/tacplus-dev/tacplus/build:20261128-7319ce5 → ghcr.io/tacplus-dev/tacplus/build:20261128-336b3fa) (#44)
 - 2026-11-30 looper issue Pinned images behind their lines: relock (build.lock: ghcr.io/tacplus-dev/tacplus/build:20261128-336b3fa → ghcr.io/tacplus-dev/tacplus/build:20261129-d295f75) (#47)
 - 2026-12-01 looper release v0.2.3 (https://github.com/tacplus-dev/deploymentproxy/releases/tag/v0.2.3)
+- 2026-12-01 looper issue Build stage golang:1.27-alpine@sha256:70bd7dde… ships OpenSSL 3.5.9-r0: five MEDIUM CVEs (libssl3, libcrypto3) fixed in 3.5.9-r1, not yet in a rebuilt image (#29)
+- 2026-12-01 looper issue build.lock pins the tacplus 2.6 build image; 2.7 is the latest released line (#46)
+- 2026-12-01 looper issue Pinned images behind their lines: relock (build.lock: ghcr.io/tacplus-dev/tacplus/build:20261129-d295f75 → ghcr.io/tacplus-dev/tacplus/build:20261130-d295f75) (#48)
+- 2026-12-02 looper issue Backport #41 again: #42 into release/0.2 conflicts with the line (#54)
