@@ -148,7 +148,9 @@ The scope is the same as `TenantNamespace`'s: the deployment comes from the PodF
 namespaces deploymentproxy made for it. **Who may ask** is the Role in
 [config/deployment-namespace/chaos.yaml](config/deployment-namespace/chaos.yaml): the deployment's
 `chaos-controller` service account may create, read and delete `PodFault` objects in its namespace, and has no
-right on pods.
+right on pods. The cluster's pipeline may grant the same to a deployment's deploy account, never `podfaults/status`
+(tacplus-dev/cluster's `fleet-deploy`): its functional suite restarts a tenant's pods with a `Kill` by name, where the
+account only reads (fleet-seatrials `redo/durability-levels`).
 
 ## Manifests
 

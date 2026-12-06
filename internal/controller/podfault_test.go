@@ -151,6 +151,59 @@ func TestPodKillTenantNamespaceBySelector(t *testing.T) {
 	podUntouched(t, "tac-pks-abcdefgh", "db-0")
 }
 
+// A deployment's functional suite restarts a tenant's Stratum this way (fleet-seatrials redo/durability-levels): a
+// Kill of each pod by name in a tenant namespace, asked from the deployment namespace, deleted once applied. A
+// Stratum pod mounts an emptyDir, a ConfigMap and a projected service-account token (with the cluster's CA and its
+// namespace): none of them is secret material, so it is not refused.
+func TestPodKillTenantPodsByNameTokenAndConfig(t *testing.T) {
+	ctx := context.Background()
+	deploymentNamespace(t, "tac-pkn", "pkn")
+	tn := newTenantNamespace("tac-pkn", "t", "abcdefgh")
+	create(t, tn)
+	waitReady(t, tn, metav1.ConditionTrue, ReasonReady)
+	stratum := func(p *corev1.Pod) {
+		p.Spec.ServiceAccountName = "stratum"
+		p.Spec.Volumes = []corev1.Volume{
+			{Name: "bootstrap", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+			{Name: "config-0", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
+				LocalObjectReference: corev1.LocalObjectReference{Name: p.Name + "-config"}}}},
+			{Name: "kernel-token", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
+				{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token", Audience: "schematic-kernel", ExpirationSeconds: ptr.To[int64](3600)}},
+				{ConfigMap: &corev1.ConfigMapProjection{LocalObjectReference: corev1.LocalObjectReference{Name: "kube-root-ca.crt"}}},
+				{DownwardAPI: &corev1.DownwardAPIProjection{Items: []corev1.DownwardAPIVolumeFile{
+					{Path: "namespace", FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.namespace"}}}}},
+			}}}},
+		}
+	}
+	pods := []string{"stratum-t-0", "stratum-t-1"}
+	for _, name := range pods {
+		newPod(t, "tac-pkn-abcdefgh", name, map[string]string{"app": "stratum-t"}, stratum)
+	}
+	newPod(t, "tac-pkn-abcdefgh", "tenantecho-t0", map[string]string{"app": "tenantecho-t0"}, stratum)
+
+	for _, name := range pods {
+		pf := newPodFault("tac-pkn", "e2e-7-redo-"+name, deploymentproxyv1.PodKill, deploymentproxyv1.PodTarget{Namespace: "tac-pkn-abcdefgh", Pod: name}, "30s")
+		pf.Spec.GracePeriodSeconds = ptr.To[int64](30)
+		create(t, pf)
+		got := waitCondition(t, pf, AppliedCondition, metav1.ConditionTrue, ReasonApplied)
+		if got.Status.Namespace != "tac-pkn-abcdefgh" || got.Status.Pod != name {
+			t.Errorf("status = %+v", got.Status)
+		}
+		waitPodGone(t, "tac-pkn-abcdefgh", name)
+		// A Kill holds no finalizer: deleting the PodFault once applied lets it go at once.
+		if err := admin.Delete(ctx, pf); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, func() error {
+			if err := admin.Get(ctx, client.ObjectKeyFromObject(pf), &deploymentproxyv1.PodFault{}); !apierrors.IsNotFound(err) {
+				return fmt.Errorf("PodFault %s after its delete: %v", pf.Name, err)
+			}
+			return nil
+		})
+	}
+	podUntouched(t, "tac-pkn-abcdefgh", "tenantecho-t0")
+}
+
 func TestPodFaultRefusedTargets(t *testing.T) {
 	setConfig(t, testConfig+"chaos: {excludedNamespaces: [tac-rf-quiet0000], excludedServices: [kernel]}\n")
 	deploymentNamespace(t, "tac-rf", "rf")
