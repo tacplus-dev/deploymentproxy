@@ -57,11 +57,16 @@ const (
 	ReasonTargetBusy          = "TargetBusy"
 	ReasonOutOfBounds         = "OutOfBounds"
 	ReasonInvalidSpec         = "InvalidSpec"
+	ReasonNotApplied          = "NotApplied"
 
 	// The hard bounds of a PodFault.
 	MinFaultDuration      = time.Second
 	MaxFaultDuration      = 5 * time.Minute
 	MaxGracePeriodSeconds = 30
+
+	// scopeRetry is how often a Failure's revert the scope refuses is tried again: neither the configuration nor
+	// a namespace's labels trigger a reconcile.
+	scopeRetry = 30 * time.Second
 )
 
 var (
@@ -108,7 +113,7 @@ func (r *PodFaultReconciler) Reconcile(ctx context.Context, req reconcile.Reques
 		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
 	if pf.DeletionTimestamp != nil {
-		return reconcile.Result{}, r.finalize(ctx, pf)
+		return r.finalize(ctx, pf)
 	}
 
 	before := pf.DeepCopy()
@@ -119,9 +124,19 @@ func (r *PodFaultReconciler) Reconcile(ctx context.Context, req reconcile.Reques
 	switch {
 	case applied == nil || applied.Status != metav1.ConditionTrue && (applied.Reason == ReasonError || applied.Reason == ReasonApplying):
 		result, err = r.apply(ctx, before, pf)
+		if err == nil && !meta.IsStatusConditionTrue(pf.Status.Conditions, AppliedCondition) && owesRevert(pf) {
+			result, err = r.revert(ctx, pf, ReasonNotApplied, "the fault was not applied")
+		}
 	case applied.Status != metav1.ConditionTrue:
-		// Refused: the spec is immutable, so it stays refused.
+		// Refused: the spec is immutable, so it stays refused. A retry refused after the pod may have been
+		// patched puts it back.
+		if owesRevert(pf) {
+			result, err = r.revert(ctx, pf, ReasonNotApplied, "the fault was not applied")
+		}
 	case meta.IsStatusConditionTrue(pf.Status.Conditions, RevertedCondition):
+		if pf.Spec.Action == deploymentproxyv1.PodFailure && meta.FindStatusCondition(pf.Status.Conditions, RevertedCondition).Reason == ReasonExpired {
+			result, err = r.recheck(ctx, pf)
+		}
 	default:
 		result, err = r.revertAtEnd(ctx, pf)
 	}
@@ -225,11 +240,15 @@ func (r *PodFaultReconciler) applyOnce(ctx context.Context, before, pf *deployme
 			// Changed since it was chosen: record what is put back before replacing it (never the failure
 			// image itself, from a patch whose label was since removed).
 			pf.Status.OriginalImages = images
-			if err := r.writeStatus(ctx, before, pf); err != nil {
-				return err
-			}
-			*before = *pf.DeepCopy()
 		}
+		if meta.FindStatusCondition(pf.Status.Conditions, RevertedCondition) == nil {
+			// Recorded before the patch (see putBack): from here on the pod may hold the failure image.
+			setCondition(pf, RevertedCondition, metav1.ConditionFalse, ReasonApplying, "the pod may hold the failure image until it is put back")
+		}
+		if err := r.writeStatus(ctx, before, pf); err != nil {
+			return err
+		}
+		*before = *pf.DeepCopy()
 		base := p.DeepCopy()
 		for i := range p.Spec.Containers {
 			p.Spec.Containers[i].Image = cfg.Chaos.FailureImage
@@ -455,16 +474,27 @@ func (r *PodFaultReconciler) revertAtEnd(ctx context.Context, pf *deploymentprox
 	if left := pf.Status.EndTime.Sub(r.now()); left > 0 {
 		return reconcile.Result{RequeueAfter: left}, nil
 	}
-	reason, message := ReasonExpired, "the fault ended"
+	return r.revert(ctx, pf, ReasonExpired, "the fault ended")
+}
+
+// revert puts back a Failure's pod and records Reverted True with reason and message. While the scope refuses the
+// revert it records Reverted False with the refusal, and tries again: it never says Reverted with the pod unrestored.
+func (r *PodFaultReconciler) revert(ctx context.Context, pf *deploymentproxyv1.PodFault, reason, message string) (reconcile.Result, error) {
 	if pf.Spec.Action == deploymentproxyv1.PodFailure {
-		put, err := r.putBack(ctx, pf)
-		if err != nil {
+		put, err := r.putBack(ctx, pf, false)
+		var refused *refusal
+		switch {
+		case errors.As(err, &refused):
+			retain(ctx, pf, refused)
+			return reconcile.Result{RequeueAfter: scopeRetry}, nil
+		case err != nil:
 			return reconcile.Result{}, err
-		}
-		if !put {
+		case put == putBackGone:
 			reason, message = ReasonTargetGone, "pod "+pf.Status.Namespace+"/"+pf.Status.Pod+" is gone; nothing to put back"
-		} else {
-			message = "the pod's images are put back"
+		case put == putBackDone:
+			message += "; the pod's images are put back"
+		default:
+			message += "; the pod does not hold this fault's failure image"
 		}
 	}
 	setCondition(pf, RevertedCondition, metav1.ConditionTrue, reason, message)
@@ -472,51 +502,133 @@ func (r *PodFaultReconciler) revertAtEnd(ctx context.Context, pf *deploymentprox
 	return reconcile.Result{}, nil
 }
 
-// finalize reverts a deleted PodFault's Failure, if it still holds its pod, and lets the object go.
-func (r *PodFaultReconciler) finalize(ctx context.Context, pf *deploymentproxyv1.PodFault) error {
-	if !controllerutil.ContainsFinalizer(pf, RevertFinalizer) {
-		return nil
+// retain records that the scope refuses a Failure's revert. It says only what the refusal says (of the namespaces
+// and the configuration), nothing of the pod, which is not read out of scope.
+func retain(ctx context.Context, pf *deploymentproxyv1.PodFault, refused *refusal) {
+	setCondition(pf, RevertedCondition, metav1.ConditionFalse, refused.reason, "not put back: "+refused.message+"; tried again every "+scopeRetry.String())
+	log.FromContext(ctx).Info("not reverting a pod out of scope", "pod", pf.Status.Namespace+"/"+pf.Status.Pod, "reason", refused.Error(), "tag", pf.Spec.Tag)
+}
+
+// recheck puts back a pod still holding this fault's failure image although its PodFault says Reverted at its end:
+// before #64 a revert the scope refused was recorded as done. Only in scope, and only the recorded pod that still
+// carries this fault's label; out of scope it reads nothing and records nothing.
+func (r *PodFaultReconciler) recheck(ctx context.Context, pf *deploymentproxyv1.PodFault) (reconcile.Result, error) {
+	put, err := r.putBack(ctx, pf, true)
+	var refused *refusal
+	if errors.As(err, &refused) {
+		return reconcile.Result{}, nil
 	}
-	if !meta.IsStatusConditionTrue(pf.Status.Conditions, RevertedCondition) {
-		if _, err := r.putBack(ctx, pf); err != nil {
-			return err
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if put == putBackDone {
+		setCondition(pf, RevertedCondition, metav1.ConditionTrue, ReasonExpired, "the fault ended; the pod's images are put back (late: an earlier revert was refused by the scope)")
+		log.FromContext(ctx).Info("reverted pod fault recorded reverted without it", "pod", pf.Status.Namespace+"/"+pf.Status.Pod, "tag", pf.Spec.Tag)
+	}
+	return reconcile.Result{}, nil
+}
+
+// owesRevert reports whether pf is a Failure whose pod may hold the failure image and is not put back yet.
+func owesRevert(pf *deploymentproxyv1.PodFault) bool {
+	c := meta.FindStatusCondition(pf.Status.Conditions, RevertedCondition)
+	return pf.Spec.Action == deploymentproxyv1.PodFailure && c != nil && c.Status != metav1.ConditionTrue
+}
+
+// finalize reverts a deleted PodFault's Failure, if it may still hold its pod, and lets the object go. While the
+// scope refuses the revert it holds the object, records the refusal and tries again.
+func (r *PodFaultReconciler) finalize(ctx context.Context, pf *deploymentproxyv1.PodFault) (reconcile.Result, error) {
+	if !controllerutil.ContainsFinalizer(pf, RevertFinalizer) {
+		return reconcile.Result{}, nil
+	}
+	var refused *refusal
+	switch c := meta.FindStatusCondition(pf.Status.Conditions, RevertedCondition); {
+	case c == nil:
+		// Never patched (Reverted is recorded before the patch): nothing to put back, and neither the scope nor
+		// the pod is read, so an out-of-scope fault that never acted does not hold its deletion.
+	case c.Status != metav1.ConditionTrue:
+		_, err := r.putBack(ctx, pf, false)
+		if errors.As(err, &refused) {
+			before := pf.DeepCopy()
+			retain(ctx, pf, refused)
+			return reconcile.Result{RequeueAfter: scopeRetry}, r.writeStatus(ctx, before, pf)
+		}
+		if err != nil {
+			return reconcile.Result{}, err
 		}
 		log.FromContext(ctx).Info("reverted pod fault of a deleted PodFault", "pod", pf.Status.Namespace+"/"+pf.Status.Pod, "tag", pf.Spec.Tag)
+	default:
+		// Recorded reverted: put back only a pod that still carries this fault's label (recheck); out of scope
+		// nothing more can be known, and the object goes.
+		if _, err := r.putBack(ctx, pf, true); err != nil && !errors.As(err, &refused) {
+			return reconcile.Result{}, err
+		}
 	}
 	base := pf.DeepCopy()
 	controllerutil.RemoveFinalizer(pf, RevertFinalizer)
-	return r.Client.Patch(ctx, pf, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+	return reconcile.Result{}, r.Client.Patch(ctx, pf, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 }
 
-// putBack restores the images a Failure replaced on the pod recorded in pf's status, and removes its label; it
-// reports false if that pod is gone. It acts only on the pod with the recorded UID, with the recorded images, and
-// leaves alone a pod another PodFault holds; it is idempotent.
-func (r *PodFaultReconciler) putBack(ctx context.Context, pf *deploymentproxyv1.PodFault) (bool, error) {
+// putBackResult is what putBack did.
+type putBackResult int
+
+const (
+	putBackNothing putBackResult = iota // the pod does not hold this fault's failure image
+	putBackDone                         // the recorded images are put back on the recorded pod
+	putBackGone                         // the recorded pod (or its namespace) is gone
+)
+
+// putBack restores the images a Failure replaced on the pod recorded in pf's status, and removes its label. It acts
+// only on the pod with the recorded UID, with the recorded images, and leaves alone a pod another PodFault holds; it
+// is idempotent. strict puts back only a pod that still carries this fault's label.
+//
+// What a Failure's status records, in the order it is written (#64):
+//   - no podUID: no pod chosen; nothing to put back.
+//   - podUID and originalImages, no Reverted condition: the pod is chosen and never patched. Deleting the PodFault
+//     lets it go without reading the scope or the pod.
+//   - Reverted False (Applying, written just before the patch; Active once Applied; or a scope refusal): the pod may
+//     hold the failure image, and a revert is owed. The pod is read and written only behind the scope check; while
+//     the scope refuses, putBack returns the refusal and the caller records it and tries again.
+//   - Reverted True: put back (or the pod gone, or never patched).
+//
+// The PodFault's own namespace going, or the target namespace gone (in scope otherwise), means the pod is too:
+// putBackGone. A tenant namespace going out of scope is refused like any other; its deletion holds no PodFault.
+func (r *PodFaultReconciler) putBack(ctx context.Context, pf *deploymentproxyv1.PodFault, strict bool) (putBackResult, error) {
 	if pf.Status.PodUID == "" {
-		return true, nil
+		return putBackNothing, nil
 	}
 	cfg, err := r.Config()
 	if err != nil {
-		return false, err
+		return putBackNothing, err
 	}
-	var refused *refusal
-	if err := r.checkScope(ctx, cfg, pf, pf.Status.Namespace); errors.As(err, &refused) {
-		log.FromContext(ctx).Info("not reverting a pod out of scope", "pod", pf.Status.Namespace+"/"+pf.Status.Pod, "reason", refused.Error())
-		return true, nil
-	} else if err != nil {
-		return false, err
+	if pf.Status.Namespace == pf.Namespace {
+		// The PodFault's own namespace going (it holds the deletion until the finalizer goes) takes the pod with
+		// it: the requester knows that much already.
+		// trace: unrelated: a reconcile acts for no inbound request; these reads and writes are the controller's own.
+		ns := &corev1.Namespace{}
+		if err := r.Client.Get(ctx, types.NamespacedName{Name: pf.Namespace}, ns); err != nil {
+			return putBackNothing, err
+		} else if ns.DeletionTimestamp != nil {
+			return putBackGone, nil
+		}
+	}
+	if err := r.checkScope(ctx, cfg, pf, pf.Status.Namespace); err != nil {
+		var refused *refusal
+		if errors.As(err, &refused) && refused.reason == ReasonTargetNotFound {
+			return putBackGone, nil // the namespace does not exist, nor its pods
+		}
+		return putBackNothing, err // a refusal included: no pod is read or written out of scope
 	}
 	p := &corev1.Pod{}
 	err = r.APIReader.Get(ctx, types.NamespacedName{Namespace: pf.Status.Namespace, Name: pf.Status.Pod}, p)
 	if apierrors.IsNotFound(err) || err == nil && p.UID != pf.Status.PodUID {
-		return false, nil
+		return putBackGone, nil
 	}
 	if err != nil {
-		return false, err
+		return putBackNothing, err
 	}
 	held := p.Labels[PodFaultLabel]
-	if held != string(pf.UID) && (held != "" || !meta.IsStatusConditionTrue(pf.Status.Conditions, AppliedCondition)) {
-		return true, nil // never applied here, or the pod is another fault's now
+	if held != string(pf.UID) && (strict || held != "" || !meta.IsStatusConditionTrue(pf.Status.Conditions, AppliedCondition)) {
+		return putBackNothing, nil // never applied here, or the pod is another fault's now
 	}
 	base := p.DeepCopy()
 	for i := range p.Spec.Containers {
@@ -528,9 +640,12 @@ func (r *PodFaultReconciler) putBack(ctx context.Context, pf *deploymentproxyv1.
 	delete(p.Annotations, PodFaultAnnotation)
 	err = r.Client.Patch(ctx, p, client.StrategicMergeFrom(base, client.MergeFromWithOptimisticLock{}))
 	if apierrors.IsNotFound(err) {
-		return false, nil
+		return putBackGone, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return putBackNothing, err
+	}
+	return putBackDone, nil
 }
 
 func setCondition(pf *deploymentproxyv1.PodFault, typ string, status metav1.ConditionStatus, reason, message string) {

@@ -32,3 +32,4 @@ Append-only: add entries at the end, never edit or remove one (CI enforces it). 
 - 2026-12-01 looper issue build.lock pins the tacplus 2.6 build image; 2.7 is the latest released line (#46)
 - 2026-12-01 looper issue Pinned images behind their lines: relock (build.lock: ghcr.io/tacplus-dev/tacplus/build:20261129-d295f75 → ghcr.io/tacplus-dev/tacplus/build:20261130-d295f75) (#48)
 - 2026-12-02 looper issue Backport #41 again: #42 into release/0.2 conflicts with the line (#54)
+- 2026-12-09: a PodFault Failure the scope refuses to revert is no longer recorded Reverted: it stays Reverted False with the refusal, holds its finalizer and retries every 30 s; nothing of the pod is read out of scope; a fault that never patched its pod lets go at once; a pod main already marked reverted falsely is put back when in scope (#64).

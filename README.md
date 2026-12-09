@@ -124,7 +124,13 @@ Failure's), `startTime`, `endTime`, and two conditions:
   the pod and acting on it; `False` with the refusal as its reason; `False` with reason `Error` while an API error
   is retried.
 - `Reverted`: `False` (reason `Active`) while the fault lasts; `True` with reason `Expired` at its end (a Failure's
-  images are put back), or `TargetGone` when the pod a Failure held was deleted or replaced meanwhile.
+  images are put back), or `TargetGone` when the pod a Failure held (or its namespace) was deleted or replaced
+  meanwhile. A Failure records `Reverted` `False` (reason `Applying`) just before it patches the pod: one without
+  `Reverted` never touched its pod, and its deletion is never held. If the namespace leaves the scope while a Failure
+  holds its pod (`chaos.excludedNamespaces`, or the namespaces' labels), the pod is neither read nor put back:
+  `Reverted` stays `False` with the refusal as its reason, the revert (and the finalizer, if the PodFault is deleted)
+  is retried every 30s, and once the namespace is in scope again the same pod gets its recorded images back. A
+  Failure whose retry is refused after it may have patched the pod ends `True` with reason `NotApplied`.
 
 **Refusal reasons** (`Applied=False`):
 
