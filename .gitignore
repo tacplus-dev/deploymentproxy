@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# envtest's binaries (make test, #59)
+/bin/
