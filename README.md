@@ -43,9 +43,9 @@ refused, `Ready=False` and the reason says why (`NotDeploymentNamespace`, `InTen
   namespace `admin` there, and a ResourceQuota from the ConfigMap, always with no load balancers and no node
   ports. For a deployment with readers in the ConfigMap (`readers.deployments.<deployment>`: Users or Groups,
   its deploy account), also a RoleBinding `deploymentproxy-deploy-reader` giving them the ClusterRole
-  `deploymentproxy-tenant-reader`: read pods, their logs and events, nothing else, for the deployment's
-  post-deploy checks; without readers there is none, and dropping them removes it. Anything changed or deleted
-  by hand, the namespace included, is put back.
+  `deploymentproxy-tenant-reader`: read pods, their logs and events, Deployments and StatefulSets, nothing
+  else, for the deployment's post-deploy checks; without readers there is none, and dropping them removes it.
+  Anything changed or deleted by hand, the namespace included, is put back.
 - **No NetworkPolicies:** isolation is the bearer token checked at every door (tacplus's generated
   authorizers), not reachability: a cross-deployment or cross-tenant call is refused by the callee, whatever
   the network lets through

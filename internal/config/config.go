@@ -34,7 +34,8 @@ type Config struct {
 }
 
 // Readers are, per deployment, the subjects bound read-only (the deploymentproxy-tenant-reader ClusterRole:
-// pods, their logs and events) in each of its tenant namespaces: its deploy account, for its post-deploy checks.
+// pods, their logs and events, Deployments and StatefulSets) in each of its tenant namespaces: its deploy account,
+// for its post-deploy checks.
 // Each is a User or a Group; a deployment with none gets no binding.
 type Readers struct {
 	Deployments map[string][]rbacv1.Subject `json:"deployments,omitempty"`

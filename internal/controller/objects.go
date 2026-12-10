@@ -36,7 +36,8 @@ func desiredObjects(owner types.NamespacedName, child, deployment, parent string
 		},
 	}
 	if readers := cfg.ReadersFor(deployment); len(readers) > 0 {
-		// The deployment's deploy account reads its pods, their logs and events, for its post-deploy checks.
+		// The deployment's deploy account reads its pods, their logs and events, Deployments and
+		// StatefulSets, for its post-deploy checks.
 		objs = append(objs, &rbacv1.RoleBinding{
 			ObjectMeta: om(ReaderRoleBindingName),
 			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: ReaderClusterRole},

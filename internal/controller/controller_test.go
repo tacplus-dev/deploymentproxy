@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -493,7 +494,8 @@ func checkReaders(child string, want []rbacv1.Subject) error {
 }
 
 // TestDeployReaders: a deployment's configured readers (its deploy account) may read its tenant namespaces'
-// pods, their logs and events, and nothing else; the binding follows the config, and goes when it is dropped.
+// pods, their logs and events, Deployments and StatefulSets (#65), and nothing else; the binding follows the
+// config, and goes when it is dropped.
 func TestDeployReaders(t *testing.T) {
 	ctx := context.Background()
 	const user = "rho-deploy@example.iam.gserviceaccount.com"
@@ -516,12 +518,32 @@ func TestDeployReaders(t *testing.T) {
 	if err := deploy.List(ctx, &corev1.EventList{}, client.InNamespace(child)); err != nil {
 		t.Errorf("reader listing events in %s: %v", child, err)
 	}
+	if err := deploy.List(ctx, &appsv1.DeploymentList{}, client.InNamespace(child)); err != nil {
+		t.Errorf("reader listing deployments in %s: %v", child, err)
+	}
+	if err := deploy.List(ctx, &appsv1.StatefulSetList{}, client.InNamespace(child)); err != nil {
+		t.Errorf("reader listing statefulsets in %s: %v", child, err)
+	}
+	labels := map[string]string{"app": "reader-test"}
+	workload := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Namespace: child, Name: "reader-test"},
+		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: labels},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: "x"}}},
+			},
+		},
+	}
 	for what, err := range map[string]error{
-		"listing secrets":             deploy.List(ctx, &corev1.SecretList{}, client.InNamespace(child)),
-		"listing configmaps":          deploy.List(ctx, &corev1.ConfigMapList{}, client.InNamespace(child)),
-		"creating a pod":              deploy.Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: child, Name: "p"}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: "x"}}}}),
-		"listing pods of tac-rho":     deploy.List(ctx, &corev1.PodList{}, client.InNamespace("tac-rho")),
-		"listing pods of kube-system": deploy.List(ctx, &corev1.PodList{}, client.InNamespace("kube-system")),
+		"creating a deployment":               deploy.Create(ctx, workload),
+		"listing deployments of tac-rho":      deploy.List(ctx, &appsv1.DeploymentList{}, client.InNamespace("tac-rho")),
+		"listing statefulsets of kube-system": deploy.List(ctx, &appsv1.StatefulSetList{}, client.InNamespace("kube-system")),
+		"listing secrets":                     deploy.List(ctx, &corev1.SecretList{}, client.InNamespace(child)),
+		"listing configmaps":                  deploy.List(ctx, &corev1.ConfigMapList{}, client.InNamespace(child)),
+		"creating a pod":                      deploy.Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: child, Name: "p"}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: "x"}}}}),
+		"listing pods of tac-rho":             deploy.List(ctx, &corev1.PodList{}, client.InNamespace("tac-rho")),
+		"listing pods of kube-system":         deploy.List(ctx, &corev1.PodList{}, client.InNamespace("kube-system")),
 	} {
 		if !apierrors.IsForbidden(err) {
 			t.Errorf("reader %s: got %v, want Forbidden", what, err)

@@ -3,13 +3,72 @@ package deploymentproxy
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"sigs.k8s.io/yaml"
 )
+
+// TestTenantReaderRules proves deploymentproxy-tenant-reader grants exactly its reads, now with Deployments and
+// StatefulSets (#65), and stays read-only: get, list and watch only, no secrets, configmaps, exec or wildcard, and
+// not aggregated into admin, edit or view.
+func TestTenantReaderRules(t *testing.T) {
+	b, err := os.ReadFile("config/rbac/tenant_reader_cluster_role.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var role rbacv1.ClusterRole
+	if err := yaml.Unmarshal(b, &role); err != nil {
+		t.Fatal(err)
+	}
+	if role.Name != "deploymentproxy-tenant-reader" {
+		t.Errorf("role name %q, want deploymentproxy-tenant-reader", role.Name)
+	}
+	for label := range role.Labels {
+		if strings.HasPrefix(label, "rbac.authorization.k8s.io/aggregate-to-") {
+			t.Errorf("unexpected aggregation label %q", label)
+		}
+	}
+	if role.AggregationRule != nil {
+		t.Errorf("unexpected aggregation rule %+v", role.AggregationRule)
+	}
+
+	verbs := []string{"get", "list", "watch"}
+	want := []rbacv1.PolicyRule{
+		{APIGroups: []string{""}, Resources: []string{"pods", "pods/log", "events"}, Verbs: verbs},
+		{APIGroups: []string{"events.k8s.io"}, Resources: []string{"events"}, Verbs: verbs},
+		{APIGroups: []string{"apps"}, Resources: []string{"deployments", "statefulsets"}, Verbs: verbs},
+	}
+	if !reflect.DeepEqual(role.Rules, want) {
+		t.Errorf("rules = %+v, want %+v", role.Rules, want)
+	}
+	for i, rule := range role.Rules {
+		for _, verb := range rule.Verbs {
+			switch verb {
+			case "get", "list", "watch":
+			default:
+				t.Errorf("rule %d grants verb %q", i, verb)
+			}
+		}
+		if slices.Contains(rule.APIGroups, "*") {
+			t.Errorf("rule %d grants access to all API groups", i)
+		}
+		for _, resource := range rule.Resources {
+			switch resource {
+			case "*", "secrets", "configmaps", "pods/exec", "pods/attach", "pods/portforward":
+				t.Errorf("rule %d grants access to resource %q", i, resource)
+			}
+		}
+		if rule.ResourceNames != nil || rule.NonResourceURLs != nil {
+			t.Errorf("rule %d sets resourceNames %v or nonResourceURLs %v", i, rule.ResourceNames, rule.NonResourceURLs)
+		}
+	}
+}
 
 // TestPodTemplatesSelectArm64 proves every pod deploymentproxy's manifests run schedules on arm64 nodes (#11):
 // GKE taints Arm nodes kubernetes.io/arch=arm64:NoSchedule and adds the toleration only to a pod that selects
