@@ -1,7 +1,8 @@
 # Built on the build host's platform and cross-compiled, so a multi-architecture build needs no emulation. The base is
-# pinned by digest (#27; golang:1.27-alpine, go1.27.4 on Alpine 3.24, of 2026-11-10): a fixed Alpine package arrives
-# when the digest moves to a rebuilt image (`docker buildx imagetools inspect golang:1.27-alpine` prints it).
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+# pinned by digest (#27; golang:1.27-alpine, go1.27.5 on Alpine 3.24, of 2026-12-08: GO-2026-7037/7038/7039/7049/7051/
+# 7052, fixed in go1.27.5, tacplus#1169): a fixed Alpine package or Go patch arrives when the digest moves to a rebuilt
+# image (`docker buildx imagetools inspect golang:1.27-alpine` prints it).
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:cf2fc05a29c7c40e7e14c6528ed5ca016d2b82daa1104c8004d9679589c7ed4d AS build
 # This digest ships OpenSSL 3.5.9-r0; Alpine's 3.5.9-r1 fixes five CVEs (#29), and no rebuilt image has it yet. The
 # security run scans the FROM image by name, so it lists them until the digest moves; this stage builds on the fix.
 RUN apk upgrade --no-cache libssl3 libcrypto3
