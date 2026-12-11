@@ -1,6 +1,6 @@
 module github.com/tacplus-dev/deploymentproxy
 
-go 1.27.4
+go 1.27.5
 
 require (
 	k8s.io/api v0.37.0
