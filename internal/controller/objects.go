@@ -6,6 +6,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"slices"
 
 	"github.com/tacplus-dev/deploymentproxy/internal/config"
 )
@@ -22,12 +23,16 @@ func desiredObjects(owner types.NamespacedName, child, deployment, parent string
 			Annotations: map[string]string{OwnerAnnotation: owner.String()},
 		}
 	}
+	binding, role, account := RoleBindingName, AdminClusterRole, OperatorServiceAccount
+	if slices.Contains(cfg.KernelDeployments, deployment) {
+		binding, role, account = kernelRole, kernelRole, "kernel"
+	}
 	objs := []client.Object{
-		// The deployment's operator is admin of this namespace and nothing beyond it.
+		// Bind only the deployment account selected for this namespace.
 		&rbacv1.RoleBinding{
-			ObjectMeta: om(RoleBindingName),
-			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: AdminClusterRole},
-			Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: OperatorServiceAccount, Namespace: parent}},
+			ObjectMeta: om(binding),
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role},
+			Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: account, Namespace: parent}},
 		},
 		// No load balancers or node ports, whatever the deployment's limits.
 		&corev1.ResourceQuota{

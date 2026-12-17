@@ -1,0 +1,24 @@
+# Fresh deployments listed in kernelDeployments only. Apply instead of operator.yaml.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: deploymentproxy-tenantnamespaces
+  namespace: ${NAMESPACE}
+rules:
+  - apiGroups: [deploymentproxy.tacplus.dev]
+    resources: [tenantnamespaces]
+    verbs: [get, list, watch, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: deploymentproxy-tenantnamespaces
+  namespace: ${NAMESPACE}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: deploymentproxy-tenantnamespaces
+subjects:
+  - kind: ServiceAccount
+    name: kernel
+    namespace: ${NAMESPACE}

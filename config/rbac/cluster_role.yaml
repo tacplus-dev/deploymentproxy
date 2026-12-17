@@ -16,12 +16,13 @@ rules:
   - apiGroups: [""]
     resources: [resourcequotas]
     verbs: [get, list, watch, create, update, patch, delete]
-  # The only ClusterRoles it binds, in a tenant namespace: admin to the deployment's operator, and
-  # deploymentproxy-tenant-reader (tenant_reader_cluster_role.yaml) to the deployment's configured readers.
+  # The only ClusterRoles it binds, in a tenant namespace: admin to the deployment's operator,
+  # deploymentproxy-kernel-readiness to a fresh deployment's kernel and
+  # deploymentproxy-tenant-reader to the deployment's configured readers.
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]
     verbs: [bind]
-    resourceNames: [admin, deploymentproxy-tenant-reader]
+    resourceNames: [admin, deploymentproxy-tenant-reader, deploymentproxy-kernel-readiness]
   - apiGroups: [deploymentproxy.tacplus.dev]
     resources: [tenantnamespaces]
     verbs: [get, list, watch]
@@ -39,3 +40,16 @@ rules:
   - apiGroups: [deploymentproxy.tacplus.dev]
     resources: [podfaults/status]
     verbs: [get, update, patch]
+---
+# Bound only inside a Kernel-managed tenant namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: deploymentproxy-kernel-readiness
+rules:
+  - apiGroups: [apps]
+    resources: [statefulsets]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [get]

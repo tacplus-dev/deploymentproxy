@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,7 +46,10 @@ const (
 	// deploymentproxy keeps in it, is for.
 	OwnerAnnotation = "deploymentproxy.tacplus.dev/owner"
 
-	RoleBindingName = "deploymentproxy-operator-admin"
+	RoleBindingName           = "deploymentproxy-operator-admin"
+	kernelRole                = "deploymentproxy-kernel-readiness"
+	provisionerAnnotation     = "deploymentproxy.tacplus.dev/provisioner"
+	ReasonProvisionerMismatch = "ProvisionerMismatch"
 	// ReaderRoleBindingName binds ReaderClusterRole to the deployment's configured readers.
 	ReaderRoleBindingName = "deploymentproxy-deploy-reader"
 	QuotaName             = "deploymentproxy-quota"
@@ -231,9 +235,13 @@ func (r *Reconciler) ensure(ctx context.Context, tn *deploymentproxyv1.TenantNam
 		return "", &refusal{ReasonReservedTid, fmt.Sprintf("tid %q is in the reserved all-digit range and not configured", tn.Spec.Tid)}
 	}
 
+	kernel := slices.Contains(cfg.KernelDeployments, deployment)
+	if err := r.checkProvisioner(ctx, parent.Name, kernel); err != nil {
+		return "", err
+	}
 	owner := client.ObjectKeyFromObject(tn)
 	name := "tac-" + deployment + "-" + tn.Spec.Tid
-	if err := r.ensureNamespace(ctx, owner, name, deployment, tn.Spec.Tid); err != nil {
+	if err := r.ensureNamespace(ctx, owner, name, deployment, tn.Spec.Tid, kernel); err != nil {
 		return "", err
 	}
 	for _, obj := range desiredObjects(owner, name, deployment, parent.Name, cfg) {
@@ -265,8 +273,32 @@ func deploymentOf(parent *corev1.Namespace) (string, error) {
 	return deployment, nil
 }
 
+// The cluster pipeline owns the request binding. Never infer the provisioner from tenant metadata.
+func (r *Reconciler) checkProvisioner(ctx context.Context, parent string, kernel bool) error {
+	const name = "deploymentproxy-tenantnamespaces"
+	rb := &rbacv1.RoleBinding{}
+	err := r.APIReader.Get(ctx, types.NamespacedName{Namespace: parent, Name: name}, rb)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	if !kernel {
+		for _, subject := range rb.Subjects {
+			if subject.Kind == rbacv1.ServiceAccountKind && subject.Name == "kernel" {
+				return &refusal{ReasonProvisionerMismatch, "unexpected Kernel request binding"}
+			}
+		}
+		return nil
+	}
+	want := rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Name: "kernel", Namespace: parent}
+	ref := rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name}
+	if rb.DeletionTimestamp != nil || rb.RoleRef != ref || len(rb.Subjects) != 1 || rb.Subjects[0] != want {
+		return &refusal{ReasonProvisionerMismatch, "expected only the deployment's Kernel request binding"}
+	}
+	return nil
+}
+
 // ensureNamespace creates the tenant namespace, or puts back deploymentproxy's labels and annotation on it.
-func (r *Reconciler) ensureNamespace(ctx context.Context, owner types.NamespacedName, name, deployment, tid string) error {
+func (r *Reconciler) ensureNamespace(ctx context.Context, owner types.NamespacedName, name, deployment, tid string, kernel bool) error {
 	ns := &corev1.Namespace{}
 	err := r.Client.Get(ctx, types.NamespacedName{Name: name}, ns)
 	if apierrors.IsNotFound(err) {
@@ -275,6 +307,9 @@ func (r *Reconciler) ensureNamespace(ctx context.Context, owner types.Namespaced
 			Labels:      map[string]string{OwnerLabel: deployment, TidLabel: tid},
 			Annotations: map[string]string{OwnerAnnotation: owner.String()},
 		}}
+		if kernel {
+			ns.Annotations[provisionerAnnotation] = "kernel"
+		}
 		if err := r.Client.Create(ctx, ns); err != nil {
 			if apierrors.IsAlreadyExists(err) {
 				return &pending{"namespace " + name + " appeared while creating it"}
@@ -301,6 +336,14 @@ func (r *Reconciler) ensureNamespace(ctx context.Context, owner types.Namespaced
 	}
 	if ns.DeletionTimestamp != nil {
 		return &pending{"namespace " + name + " is being deleted; it is recreated once it is gone"}
+	}
+	// Never convert an existing deployment's child by changing configuration.
+	want := ""
+	if kernel {
+		want = "kernel"
+	}
+	if ns.Annotations[provisionerAnnotation] != want {
+		return &refusal{ReasonProvisionerMismatch, "existing namespace has another provisioner"}
 	}
 	if ns.Labels[TidLabel] == tid && ns.Annotations[OwnerAnnotation] == owner.String() {
 		return nil
