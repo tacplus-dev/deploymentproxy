@@ -172,6 +172,14 @@ Every pod template runs on arm64 nodes (the platform runs arm64 everywhere, GKE 
 explicitly, for a cluster that does not add the toleration itself ([#11](https://github.com/tacplus-dev/deploymentproxy/issues/11)).
 A test (`manifests_test.go`) holds every pod template under `config/` to it.
 
+### Fresh Kernel deployments
+
+The default provisioning account remains Operator. For a new deployment only, the cluster owner can list its deployment name in `kernelDeployments` in the existing controller configuration and install the namespaced template `config/deployment-namespace/kernel.yaml` in place of `operator.yaml`. The two templates use the same Role and RoleBinding names. Install only one and verify the effective rights before allowing tenant requests. Keep both templates out of the global resource bundle.
+
+This first step lets the deployment's `kernel` account read, watch and create TenantNamespace requests in its own namespace. Inside each child it can only get StatefulSets and persistent volume claims by name. The readiness ClusterRole ships in `config/rbac/cluster_role.yaml`. A Ready condition covers namespace setup only. Workload creation and storage readiness require separate checks.
+
+Treat the choice as fixed for the life of the deployment. A mismatch with the expected request binding or an existing child's provisioning annotation withholds readiness. It leaves existing grants in place. Repair the cluster configuration and allow a periodic reconciliation. Do not switch an existing deployment between owners or downgrade the controller while Kernel-managed children exist.
+
 ## Build and test
 
 `make check` runs the gates: gofmt, `go vet`, build, and the tests. The controller tests run a real API server

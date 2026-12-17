@@ -22,6 +22,8 @@ var (
 
 // Config is the content of the ConfigMap's config.yaml.
 type Config struct {
+	// KernelDeployments select fresh deployments using the Kernel request binding.
+	KernelDeployments []string `json:"kernelDeployments,omitempty"`
 	// ReservedTids are the all-digit tids deploymentproxy accepts (people is 00000001). Every other all-digit tid
 	// is refused.
 	ReservedTids []string `json:"reservedTids,omitempty"`
