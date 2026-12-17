@@ -196,6 +196,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		}
 		return reconcile.Result{}, err
 	}
+	if unresolved(tn) {
+		return reconcile.Result{}, nil
+	}
 	parent := &corev1.Namespace{}
 	if err := r.Client.Get(ctx, types.NamespacedName{Name: tn.Namespace}, parent); err != nil && !apierrors.IsNotFound(err) {
 		return reconcile.Result{}, err
@@ -204,6 +207,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	}
 
 	child, err := r.ensure(ctx, tn, parent)
+	if unresolved(tn) {
+		return reconcile.Result{}, err
+	}
 	var refused *refusal
 	var waiting *pending
 	switch {
@@ -236,12 +242,19 @@ func (r *Reconciler) ensure(ctx context.Context, tn *deploymentproxyv1.TenantNam
 	}
 
 	kernel := slices.Contains(cfg.KernelDeployments, deployment)
+	if !kernel && tn.Status.NamespaceUID != "" {
+		return "", &refusal{ReasonProvisionerMismatch, "cannot convert a bound Kernel request"}
+	}
 	if err := r.checkProvisioner(ctx, parent.Name, kernel); err != nil {
 		return "", err
 	}
 	owner := client.ObjectKeyFromObject(tn)
 	name := "tac-" + deployment + "-" + tn.Spec.Tid
-	if err := r.ensureNamespace(ctx, owner, name, deployment, tn.Spec.Tid, kernel); err != nil {
+	if kernel {
+		if err := r.bindKernelChild(ctx, tn, name, deployment); err != nil {
+			return "", err
+		}
+	} else if err := r.ensureNamespace(ctx, owner, name, deployment, tn.Spec.Tid); err != nil {
 		return "", err
 	}
 	for _, obj := range desiredObjects(owner, name, deployment, parent.Name, cfg) {
@@ -253,6 +266,9 @@ func (r *Reconciler) ensure(ctx context.Context, tn *deploymentproxyv1.TenantNam
 		if err := r.deleteObject(ctx, obj); err != nil {
 			return "", err
 		}
+	}
+	if kernel {
+		return name, r.verifyKernelChild(ctx, tn, name, deployment)
 	}
 	// A tenant namespace this object had under another name (its parent's deployment label changed).
 	return name, r.deleteChildren(ctx, owner, name)
@@ -297,8 +313,88 @@ func (r *Reconciler) checkProvisioner(ctx context.Context, parent string, kernel
 	return nil
 }
 
+const (
+	requestUIDAnnotation = "deploymentproxy.tacplus.dev/request-uid"
+	reasonUnknown        = "NamespaceBindingUnknown"
+	reasonMismatch       = "NamespaceIdentityMismatch"
+)
+
+func unresolved(tn *deploymentproxyv1.TenantNamespace) bool {
+	c := meta.FindStatusCondition(tn.Status.Conditions, ReadyCondition)
+	return c != nil && c.Reason == reasonUnknown
+}
+
+// Persist intent before the only create attempt. If either the create or its
+// confirmation is ambiguous, leave Ready false for explicit reconciliation.
+func (r *Reconciler) bindKernelChild(ctx context.Context, tn *deploymentproxyv1.TenantNamespace, name, deployment string) error {
+	if tn.Status.NamespaceUID != "" {
+		return r.verifyKernelChild(ctx, tn, name, deployment)
+	}
+	if unresolved(tn) || tn.Status.Namespace != "" || tn.UID == "" || tn.DeletionTimestamp != nil || tn.ResourceVersion == "" {
+		return &refusal{ReasonProvisionerMismatch, "expected an unbound fresh request"}
+	}
+	var ns corev1.Namespace
+	if err := r.APIReader.Get(ctx, types.NamespacedName{Name: name}, &ns); !apierrors.IsNotFound(err) {
+		if err != nil {
+			return err
+		}
+		if ns.Annotations[provisionerAnnotation] != "kernel" {
+			return &refusal{ReasonProvisionerMismatch, "existing namespace has another provisioner"}
+		}
+		return &refusal{reasonMismatch, "unconfirmed namespace already exists"}
+	}
+	tn.Status.Namespace = name
+	meta.SetStatusCondition(&tn.Status.Conditions, metav1.Condition{Type: ReadyCondition, Status: metav1.ConditionFalse, Reason: reasonUnknown, ObservedGeneration: tn.Generation, Message: "namespace creation needs confirmation"})
+	if err := r.Client.Status().Update(ctx, tn); err != nil {
+		return err
+	}
+	if !unresolved(tn) || tn.Status.Namespace != name || tn.DeletionTimestamp != nil {
+		return &refusal{reasonMismatch, "unconfirmed creation intent"}
+	}
+	child := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{OwnerLabel: deployment, TidLabel: tn.Spec.Tid},
+		Annotations: map[string]string{OwnerAnnotation: client.ObjectKeyFromObject(tn).String(), provisionerAnnotation: "kernel", requestUIDAnnotation: string(tn.UID)}}}
+	if err := r.Client.Create(ctx, child); err != nil {
+		return err
+	}
+	bound := tn.DeepCopy()
+	bound.Status.NamespaceUID = child.UID
+	if child.UID == "" {
+		return &refusal{reasonMismatch, "missing namespace UID"}
+	}
+	if err := r.verifyKernelChild(ctx, bound, name, deployment); err != nil {
+		return err
+	}
+	meta.SetStatusCondition(&bound.Status.Conditions, metav1.Condition{Type: ReadyCondition, Status: metav1.ConditionFalse, Reason: ReasonPending, ObservedGeneration: tn.Generation, Message: "namespace identity confirmed"})
+	if err := r.Client.Status().Update(ctx, bound); err != nil {
+		return err
+	}
+	if bound.Status.NamespaceUID != child.UID || bound.Status.Namespace != name || bound.DeletionTimestamp != nil {
+		return &refusal{reasonMismatch, "namespace binding not persisted"}
+	}
+	*tn = *bound
+	return nil
+}
+
+func (r *Reconciler) verifyKernelChild(ctx context.Context, tn *deploymentproxyv1.TenantNamespace, name, deployment string) error {
+	if name != tn.Status.Namespace || tn.Status.NamespaceUID == "" || tn.UID == "" {
+		return &refusal{reasonMismatch, "bound namespace name changed"}
+	}
+	ns := &corev1.Namespace{}
+	if err := r.APIReader.Get(ctx, types.NamespacedName{Name: tn.Status.Namespace}, ns); err != nil {
+		if apierrors.IsNotFound(err) {
+			return &refusal{reasonMismatch, "bound namespace missing"}
+		}
+		return err
+	}
+	if ns.UID != tn.Status.NamespaceUID || ns.DeletionTimestamp != nil || ns.Labels[OwnerLabel] != deployment || ns.Labels[TidLabel] != tn.Spec.Tid ||
+		ns.Annotations[OwnerAnnotation] != client.ObjectKeyFromObject(tn).String() || ns.Annotations[provisionerAnnotation] != "kernel" || ns.Annotations[requestUIDAnnotation] != string(tn.UID) {
+		return &refusal{reasonMismatch, "bound namespace identity changed"}
+	}
+	return nil
+}
+
 // ensureNamespace creates the tenant namespace, or puts back deploymentproxy's labels and annotation on it.
-func (r *Reconciler) ensureNamespace(ctx context.Context, owner types.NamespacedName, name, deployment, tid string, kernel bool) error {
+func (r *Reconciler) ensureNamespace(ctx context.Context, owner types.NamespacedName, name, deployment, tid string) error {
 	ns := &corev1.Namespace{}
 	err := r.Client.Get(ctx, types.NamespacedName{Name: name}, ns)
 	if apierrors.IsNotFound(err) {
@@ -307,9 +403,6 @@ func (r *Reconciler) ensureNamespace(ctx context.Context, owner types.Namespaced
 			Labels:      map[string]string{OwnerLabel: deployment, TidLabel: tid},
 			Annotations: map[string]string{OwnerAnnotation: owner.String()},
 		}}
-		if kernel {
-			ns.Annotations[provisionerAnnotation] = "kernel"
-		}
 		if err := r.Client.Create(ctx, ns); err != nil {
 			if apierrors.IsAlreadyExists(err) {
 				return &pending{"namespace " + name + " appeared while creating it"}
@@ -338,11 +431,7 @@ func (r *Reconciler) ensureNamespace(ctx context.Context, owner types.Namespaced
 		return &pending{"namespace " + name + " is being deleted; it is recreated once it is gone"}
 	}
 	// Never convert an existing deployment's child by changing configuration.
-	want := ""
-	if kernel {
-		want = "kernel"
-	}
-	if ns.Annotations[provisionerAnnotation] != want {
+	if ns.Annotations[provisionerAnnotation] != "" || ns.Annotations[requestUIDAnnotation] != "" {
 		return &refusal{ReasonProvisionerMismatch, "existing namespace has another provisioner"}
 	}
 	if ns.Labels[TidLabel] == tid && ns.Annotations[OwnerAnnotation] == owner.String() {
@@ -444,6 +533,10 @@ func (r *Reconciler) deleteChildren(ctx context.Context, owner types.NamespacedN
 		if o, _ := ownerOf(ns); o != owner || ns.Name == keep || ns.DeletionTimestamp != nil {
 			continue
 		}
+		// Kernel children require explicit reconciliation; a name cannot authorize cleanup.
+		if ns.Annotations[provisionerAnnotation] == "kernel" || ns.Annotations[requestUIDAnnotation] != "" {
+			continue
+		}
 		if ns.Labels[OwnerLabel] == "" {
 			continue // ownerNamespaceIndex holds only namespaces with OwnerLabel; this is defensive.
 		}
@@ -459,7 +552,11 @@ func (r *Reconciler) deleteChildren(ctx context.Context, owner types.NamespacedN
 // setStatus records the Ready condition and the tenant namespace's name, if they changed.
 func (r *Reconciler) setStatus(ctx context.Context, tn *deploymentproxyv1.TenantNamespace, child string, status metav1.ConditionStatus, reason, message string) error {
 	before := tn.DeepCopy()
-	tn.Status.Namespace = child
+	// Keep the old child's name on a provisioner mismatch. Losing it
+	// would let a previously served legacy request become a fresh one.
+	if tn.Status.NamespaceUID == "" && reason != ReasonProvisionerMismatch {
+		tn.Status.Namespace = child
+	}
 	meta.SetStatusCondition(&tn.Status.Conditions, metav1.Condition{
 		Type:               ReadyCondition,
 		Status:             status,
@@ -470,5 +567,5 @@ func (r *Reconciler) setStatus(ctx context.Context, tn *deploymentproxyv1.Tenant
 	if equality.Semantic.DeepEqual(before.Status, tn.Status) {
 		return nil
 	}
-	return r.Client.Status().Patch(ctx, tn, client.MergeFrom(before))
+	return r.Client.Status().Update(ctx, tn)
 }
