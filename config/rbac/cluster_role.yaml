@@ -23,9 +23,10 @@ rules:
     resources: [clusterroles]
     verbs: [bind]
     resourceNames: [admin, deploymentproxy-tenant-reader, deploymentproxy-kernel-readiness]
+  # patch: its finalizer, which holds a Kernel request until the child it created is gone.
   - apiGroups: [deploymentproxy.tacplus.dev]
     resources: [tenantnamespaces]
-    verbs: [get, list, watch]
+    verbs: [get, list, watch, patch]
   - apiGroups: [deploymentproxy.tacplus.dev]
     resources: [tenantnamespaces/status]
     verbs: [get, update, patch]

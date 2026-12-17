@@ -25,7 +25,8 @@ type TenantNamespaceSpec struct {
 
 // TenantNamespaceStatus is written by deploymentproxy only.
 type TenantNamespaceStatus struct {
-	// Namespace is the name of the tenant namespace, once deploymentproxy has it in place.
+	// Namespace is the name of the tenant namespace, once deploymentproxy has it in place; for a fresh Kernel
+	// request, from before it is created. Only Ready True means it is in place.
 	Namespace string `json:"namespace,omitempty"`
 	// NamespaceUID pins the child incarnation in fresh Kernel deployments only.
 	NamespaceUID types.UID `json:"namespaceUID,omitempty"`

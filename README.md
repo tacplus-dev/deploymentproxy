@@ -180,6 +180,8 @@ This first step lets the deployment's `kernel` account read, watch and create Te
 
 Treat the choice as fixed for the life of the deployment. A mismatch with the expected request binding or an existing child's provisioning annotation withholds readiness. It leaves existing grants in place. Repair the cluster configuration and allow a periodic reconciliation. Do not switch an existing deployment between owners or downgrade the controller while Kernel-managed children exist.
 
+A Kernel request records its child's name before creating it, and pins the child's UID once created. Until the UID is pinned, Ready stays `False` with reason `NamespaceBindingUnknown`, and each reconciliation resumes: it creates the child if it is absent, or pins it if its `deploymentproxy.tacplus.dev/request-uid` annotation names this request. It never adopts another namespace of that name. The `deploymentproxy.tacplus.dev/kernel-child` finalizer holds the request when it or its deployment namespace is deleted, until the child it created (by pinned UID, or before that by request UID) is gone. A namespace with the pinned UID whose metadata no longer names the request is neither deleted nor released; a cluster administrator resolves it.
+
 ## Build and test
 
 `make check` runs the gates: gofmt, `go vet`, build, and the tests. The controller tests run a real API server
