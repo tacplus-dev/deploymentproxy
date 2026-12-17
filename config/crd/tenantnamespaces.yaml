@@ -58,8 +58,12 @@ spec:
               type: object
               properties:
                 namespace:
-                  description: The tenant namespace, tac-<deployment>-<tid>, once deploymentproxy has it in place.
+                  description: The tenant namespace, tac-<deployment>-<tid>, once deploymentproxy has it in place; for a fresh Kernel request, from before it is created. Only Ready True means it is in place.
                   type: string
+                namespaceUID:
+                  description: UID of the child namespace bound by deploymentproxy for fresh Kernel ownership.
+                  type: string
+                  minLength: 1
                 conditions:
                   type: array
                   x-kubernetes-list-type: map
