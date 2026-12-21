@@ -431,6 +431,92 @@ func TestDeletingParentAfterItsObjects(t *testing.T) {
 	waitDeleting(t, "tac-iota-abcdefgh")
 }
 
+// Identical request names and TIDs are valid in different deployments. Only the
+// operator in each parent may manage its own request and child resources.
+func TestOperatorSameTidAcrossDeployments(t *testing.T) {
+	ctx := context.Background()
+	const tid = "abcdefgh"
+	type fleet struct {
+		operator client.Client
+		request  *deploymentproxyv1.TenantNamespace
+		marker   *corev1.ConfigMap
+	}
+	provision := func(name string) fleet {
+		t.Helper()
+		parent := "tac-" + name
+		deploymentNamespace(t, parent, name)
+		if err := applyFile(ctx, admin, "../../config/deployment-namespace/operator.yaml", map[string]string{"${NAMESPACE}": parent}); err != nil {
+			t.Fatal(err)
+		}
+		op, err := client.New(impersonate(adminCfg, parent, "operator"), client.Options{Scheme: scheme})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := newTenantNamespace(parent, tid, tid)
+		if err := op.Create(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		ready := waitReady(t, req, metav1.ConditionTrue, ReasonReady)
+		child := parent + "-" + tid
+		if ready.Status.Namespace != child {
+			t.Fatalf("%s: got child %q, want %q", parent, ready.Status.Namespace, child)
+		}
+		eventually(t, func() error { return checkDefaults(child, parent, name, "10") })
+		marker := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: child, Name: "probe"},
+			Data:       map[string]string{"deployment": name},
+		}
+		// The API server may still be observing the new child RoleBinding.
+		eventually(t, func() error { return op.Create(ctx, marker) })
+		return fleet{op, req, marker}
+	}
+	east, west := provision("east"), provision("west")
+	checkIntact := func(f fleet) error {
+		got := &corev1.ConfigMap{}
+		if err := f.operator.Get(ctx, client.ObjectKeyFromObject(f.marker), got); err != nil {
+			return err
+		}
+		name := f.marker.Data["deployment"]
+		if got.UID != f.marker.UID || got.Data["deployment"] != name {
+			return fmt.Errorf("%s marker changed", name)
+		}
+		return checkDefaults(f.marker.Namespace, f.request.Namespace, name, "10")
+	}
+	// Recheck the first child after the second request has reconciled.
+	consistently(t, func() error {
+		if err := checkIntact(east); err != nil {
+			return err
+		}
+		return checkIntact(west)
+	})
+	checkForeign := func(op client.Client, other fleet) {
+		t.Helper()
+		if err := op.Get(ctx, client.ObjectKeyFromObject(other.request), &deploymentproxyv1.TenantNamespace{}); !apierrors.IsForbidden(err) {
+			t.Fatalf("read request in %s: got %v, want Forbidden", other.request.Namespace, err)
+		}
+		if err := op.Delete(ctx, other.request); !apierrors.IsForbidden(err) {
+			t.Fatalf("delete request in %s: got %v, want Forbidden", other.request.Namespace, err)
+		}
+		if err := op.Get(ctx, client.ObjectKeyFromObject(other.marker), &corev1.ConfigMap{}); !apierrors.IsForbidden(err) {
+			t.Fatalf("read marker in %s: got %v, want Forbidden", other.marker.Namespace, err)
+		}
+		changed := other.marker.DeepCopy()
+		changed.Data["deployment"] = "changed"
+		if err := op.Update(ctx, changed); !apierrors.IsForbidden(err) {
+			t.Fatalf("change marker in %s: got %v, want Forbidden", other.marker.Namespace, err)
+		}
+	}
+	checkForeign(east.operator, west)
+	checkForeign(west.operator, east)
+
+	if err := east.operator.Delete(ctx, east.request); err != nil {
+		t.Fatal(err)
+	}
+	waitDeleting(t, east.marker.Namespace)
+	waitReady(t, west.request, metav1.ConditionTrue, ReasonReady)
+	consistently(t, func() error { return checkIntact(west) })
+}
+
 func TestOperatorRBAC(t *testing.T) {
 	ctx := context.Background()
 	deploymentNamespace(t, "tac-kappa", "kappa")
