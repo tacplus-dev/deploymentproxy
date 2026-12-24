@@ -231,3 +231,5 @@ highest patch, so the line tag never goes backwards and no other line moves
 previous release ([scripts/release-notes.sh](scripts/release-notes.sh)). A pre-release (`v0.2.0-rc.1`) publishes
 only its own tag. Running the workflow by hand (`gh workflow run release.yml -f version=v0.1.1`) is a dry run:
 it builds both architectures and prints the tags and notes that version would get, and publishes nothing.
+
+For fresh Kernel deployments the cluster pipeline may set `tenantJobAccounts` to map a deployment to its dedicated job service account in the parent namespace. DeploymentProxy binds only the fixed `deploymentproxy-tenant-jobs` ClusterRole inside that deployment's children. Removing the mapping withdraws the binding on reconciliation. The feature is off by default. The pipeline must install the role and enforce job-specific Secret access before configuring an account. Kernel does not manage these grants.

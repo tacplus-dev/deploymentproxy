@@ -19,10 +19,11 @@ rules:
   # The only ClusterRoles it binds, in a tenant namespace: admin to the deployment's operator,
   # deploymentproxy-kernel-provisioner to a fresh deployment's kernel and
   # deploymentproxy-tenant-reader to the deployment's configured readers.
+  # The optional tenant-jobs role is supplied by the cluster pipeline.
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]
     verbs: [bind]
-    resourceNames: [admin, deploymentproxy-tenant-reader, deploymentproxy-kernel-provisioner]
+    resourceNames: [admin, deploymentproxy-tenant-reader, deploymentproxy-kernel-provisioner, deploymentproxy-tenant-jobs]
   # patch: its finalizer, which holds a Kernel request until the child it created is gone.
   - apiGroups: [deploymentproxy.tacplus.dev]
     resources: [tenantnamespaces]

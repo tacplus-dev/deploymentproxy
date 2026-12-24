@@ -11,6 +11,9 @@ import (
 	"github.com/tacplus-dev/deploymentproxy/internal/config"
 )
 
+// The cluster pipeline defines this role and its admission policy.
+const tenantJobRole = "deploymentproxy-tenant-jobs"
+
 // desiredObjects are the objects deploymentproxy keeps in tenant namespace child of deployment, asked for by
 // TenantNamespace owner in namespace parent. No NetworkPolicy: isolation is the bearer token checked at every door,
 // not reachability (tacplus-dev/roadmap decisions/s2s-never-crosses-tenants-2026-10-31.md).
@@ -39,6 +42,13 @@ func desiredObjects(owner types.NamespacedName, child, deployment, parent string
 			ObjectMeta: om(QuotaName),
 			Spec:       corev1.ResourceQuotaSpec{Hard: cfg.QuotaFor(deployment)},
 		},
+	}
+	if account := cfg.TenantJobAccounts[deployment]; account != "" && slices.Contains(cfg.KernelDeployments, deployment) {
+		objs = append(objs, &rbacv1.RoleBinding{
+			ObjectMeta: om(tenantJobRole),
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: tenantJobRole},
+			Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: account, Namespace: parent}},
+		})
 	}
 	if readers := cfg.ReadersFor(deployment); len(readers) > 0 {
 		// The deployment's deploy account reads its pods, their logs and events, Deployments and
