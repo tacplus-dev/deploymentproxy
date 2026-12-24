@@ -170,3 +170,72 @@ func TestKernelChildNeverBecomesOperatorManaged(t *testing.T) {
 		t.Fatalf("unexpected Operator binding: %v", err)
 	}
 }
+
+func TestKernelJobBinding(t *testing.T) {
+	ctx := context.Background()
+	const parent = "tac-jobfleet"
+	const fleet = "jobfleet"
+	const tid = "abcd1234"
+	const role = "deploymentproxy-tenant-jobs"
+	const base = testConfig + "\nkernelDeployments: [jobfleet]\n"
+	setConfig(t, base+"tenantJobAccounts: {jobfleet: worker}\n")
+	deploymentNamespace(t, parent, fleet)
+	if err := applyFile(ctx, admin, "../../config/deployment-namespace/kernel.yaml", map[string]string{"${NAMESPACE}": parent}); err != nil {
+		t.Fatal(err)
+	}
+	create(t, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: role}, Rules: []rbacv1.PolicyRule{{APIGroups: []string{"batch"}, Resources: []string{"jobs"}, Verbs: []string{"create"}}}})
+	tn := newTenantNamespace(parent, tid, tid)
+	create(t, tn)
+	got := waitReady(t, tn, metav1.ConditionTrue, ReasonReady)
+	key := client.ObjectKey{Namespace: got.Status.Namespace, Name: role}
+	var rb rbacv1.RoleBinding
+	if err := admin.Get(ctx, key, &rb); err != nil {
+		t.Fatal(err)
+	}
+	if rb.RoleRef != (rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role}) || len(rb.Subjects) != 1 || rb.Subjects[0] != (rbacv1.Subject{Kind: "ServiceAccount", Name: "worker", Namespace: parent}) {
+		t.Fatal("wrong job binding")
+	}
+	setConfig(t, base)
+	eventually(t, func() error {
+		if err := admin.Get(ctx, key, &rb); !apierrors.IsNotFound(err) {
+			return fmt.Errorf("binding still present: %v", err)
+		}
+		return nil
+	})
+	setConfig(t, base+"tenantJobAccounts: {jobfleet: worker}\n")
+	eventually(t, func() error { return admin.Get(ctx, key, &rb) })
+	// Remove just the owner selection, leaving a now-inactive mapping.
+	setConfig(t, testConfig+"\ntenantJobAccounts: {jobfleet: worker}\n")
+	waitReady(t, tn, metav1.ConditionFalse, ReasonProvisionerMismatch)
+	if err := admin.Get(ctx, key, &rb); !apierrors.IsNotFound(err) {
+		t.Fatal("binding survived partial withdrawal")
+	}
+	setConfig(t, base+"tenantJobAccounts: {jobfleet: worker}\n")
+	eventually(t, func() error { return admin.Get(ctx, key, &rb) })
+	waitReady(t, tn, metav1.ConditionTrue, ReasonReady)
+	// Withdrawal must work even when the parent request binding is gone.
+	var parentBinding rbacv1.RoleBinding
+	if err := admin.Get(ctx, client.ObjectKey{Namespace: parent, Name: "deploymentproxy-tenantnamespaces"}, &parentBinding); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Delete(ctx, &parentBinding); err != nil {
+		t.Fatal(err)
+	}
+	setConfig(t, base)
+	eventually(t, func() error {
+		if err := admin.Get(ctx, key, &rb); !apierrors.IsNotFound(err) {
+			return fmt.Errorf("binding survived missing provisioner: %v", err)
+		}
+		return nil
+	})
+	parentBinding.ObjectMeta = metav1.ObjectMeta{Namespace: parent, Name: parentBinding.Name}
+	create(t, &parentBinding)
+	setConfig(t, base+"tenantJobAccounts: {jobfleet: worker}\n")
+	eventually(t, func() error { return admin.Get(ctx, key, &rb) })
+	waitReady(t, tn, metav1.ConditionTrue, ReasonReady)
+	setConfig(t, testConfig)
+	waitReady(t, tn, metav1.ConditionFalse, ReasonProvisionerMismatch)
+	if err := admin.Get(ctx, key, &rb); !apierrors.IsNotFound(err) {
+		t.Fatalf("binding survived deployment withdrawal: %v", err)
+	}
+}

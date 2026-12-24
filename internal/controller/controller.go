@@ -255,11 +255,22 @@ func (r *Reconciler) ensure(ctx context.Context, tn *deploymentproxyv1.TenantNam
 	if err != nil {
 		return "", err
 	}
+	kernel := slices.Contains(cfg.KernelDeployments, deployment)
+	name := "tac-" + deployment + "-" + tn.Spec.Tid
+	// Revoke a withdrawn job binding before checking the parent grant, even
+	// if the deployment was withdrawn too. Never touch a replacement child.
+	if tn.Status.NamespaceUID != "" && cfg.TenantJobAccounts[deployment] == "" {
+		if err := r.verifyKernelChild(ctx, tn, name, deployment); err != nil {
+			return "", err
+		}
+		binding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Namespace: name, Name: tenantJobRole}}
+		if err := r.deleteObject(ctx, binding); err != nil {
+			return "", err
+		}
+	}
 	if !cfg.ValidTid(tn.Spec.Tid) {
 		return "", &refusal{ReasonReservedTid, fmt.Sprintf("tid %q is in the reserved all-digit range and not configured", tn.Spec.Tid)}
 	}
-
-	kernel := slices.Contains(cfg.KernelDeployments, deployment)
 	if !kernel && (tn.Status.NamespaceUID != "" || unresolved(tn)) {
 		return "", &refusal{ReasonProvisionerMismatch, "cannot convert a bound Kernel request"}
 	}
@@ -267,7 +278,6 @@ func (r *Reconciler) ensure(ctx context.Context, tn *deploymentproxyv1.TenantNam
 		return "", err
 	}
 	owner := client.ObjectKeyFromObject(tn)
-	name := "tac-" + deployment + "-" + tn.Spec.Tid
 	if kernel {
 		if err := r.bindKernelChild(ctx, tn, name, deployment); err != nil {
 			return "", err

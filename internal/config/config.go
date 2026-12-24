@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
 )
 
@@ -24,6 +25,8 @@ var (
 type Config struct {
 	// KernelDeployments select fresh deployments using the Kernel request binding.
 	KernelDeployments []string `json:"kernelDeployments,omitempty"`
+	// TenantJobAccounts maps opted-in deployments to a service account in the parent namespace.
+	TenantJobAccounts map[string]string `json:"tenantJobAccounts,omitempty"`
 	// ReservedTids are the all-digit tids deploymentproxy accepts (people is 00000001). Every other all-digit tid
 	// is refused.
 	ReservedTids []string `json:"reservedTids,omitempty"`
@@ -77,6 +80,16 @@ func Parse(b []byte) (*Config, error) {
 	c := &Config{}
 	if err := yaml.UnmarshalStrict(b, c); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
+	}
+	for deployment, account := range c.TenantJobAccounts {
+		// A mapping left behind by a deployment withdrawal is inactive.
+		if !slices.Contains(c.KernelDeployments, deployment) {
+			delete(c.TenantJobAccounts, deployment)
+			continue
+		}
+		if len(validation.IsDNS1123Subdomain(account)) != 0 || account == "default" || account == "kernel" || account == "operator" {
+			return nil, fmt.Errorf("config: expected a dedicated job account for a Kernel deployment")
+		}
 	}
 	for _, tid := range c.ReservedTids {
 		if !tidPattern.MatchString(tid) || !reservedPattern.MatchString(tid) {
