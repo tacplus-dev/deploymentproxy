@@ -127,3 +127,32 @@ func TestPodTemplatesSelectArm64(t *testing.T) {
 		t.Fatal("no pod template found under config/")
 	}
 }
+
+// Only fresh Kernel-owned children receive the provisioning role. StatefulSets
+// create their own claims, so Kernel only needs to observe those claims.
+func TestKernelTenantProvisioningRules(t *testing.T) {
+	b, err := os.ReadFile("config/rbac/cluster_role.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var role rbacv1.ClusterRole
+	for _, doc := range strings.Split(string(b), "\n---\n") {
+		var candidate rbacv1.ClusterRole
+		if err := yaml.UnmarshalStrict([]byte(doc), &candidate); err != nil {
+			t.Fatal(err)
+		}
+		if candidate.Name == "deploymentproxy-kernel-provisioner" {
+			role = candidate
+		}
+	}
+	provision := []string{"get", "create"}
+	want := []rbacv1.PolicyRule{
+		{APIGroups: []string{"apps"}, Resources: []string{"deployments", "statefulsets"}, Verbs: provision},
+		{APIGroups: []string{""}, Resources: []string{"configmaps", "serviceaccounts", "services"}, Verbs: provision},
+		{APIGroups: []string{"policy"}, Resources: []string{"poddisruptionbudgets"}, Verbs: provision},
+		{APIGroups: []string{""}, Resources: []string{"persistentvolumeclaims"}, Verbs: []string{"get"}},
+	}
+	if !reflect.DeepEqual(role.Rules, want) || len(role.Labels) > 0 || role.AggregationRule != nil {
+		t.Fatal("unexpected Kernel tenant provisioning role")
+	}
+}

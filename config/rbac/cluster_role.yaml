@@ -17,12 +17,12 @@ rules:
     resources: [resourcequotas]
     verbs: [get, list, watch, create, update, patch, delete]
   # The only ClusterRoles it binds, in a tenant namespace: admin to the deployment's operator,
-  # deploymentproxy-kernel-readiness to a fresh deployment's kernel and
+  # deploymentproxy-kernel-provisioner to a fresh deployment's kernel and
   # deploymentproxy-tenant-reader to the deployment's configured readers.
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]
     verbs: [bind]
-    resourceNames: [admin, deploymentproxy-tenant-reader, deploymentproxy-kernel-readiness]
+    resourceNames: [admin, deploymentproxy-tenant-reader, deploymentproxy-kernel-provisioner]
   # patch: its finalizer, which holds a Kernel request until the child it created is gone.
   - apiGroups: [deploymentproxy.tacplus.dev]
     resources: [tenantnamespaces]
@@ -46,11 +46,17 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: deploymentproxy-kernel-readiness
+  name: deploymentproxy-kernel-provisioner
 rules:
   - apiGroups: [apps]
-    resources: [statefulsets]
-    verbs: [get]
+    resources: [deployments, statefulsets]
+    verbs: [get, create]
+  - apiGroups: [""]
+    resources: [configmaps, serviceaccounts, services]
+    verbs: [get, create]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, create]
   - apiGroups: [""]
     resources: [persistentvolumeclaims]
     verbs: [get]
