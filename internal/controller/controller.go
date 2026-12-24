@@ -48,7 +48,7 @@ const (
 	OwnerAnnotation = "deploymentproxy.tacplus.dev/owner"
 
 	RoleBindingName           = "deploymentproxy-operator-admin"
-	kernelRole                = "deploymentproxy-kernel-readiness"
+	kernelRole                = "deploymentproxy-kernel-provisioner"
 	provisionerAnnotation     = "deploymentproxy.tacplus.dev/provisioner"
 	ReasonProvisionerMismatch = "ProvisionerMismatch"
 	// ReaderRoleBindingName binds ReaderClusterRole to the deployment's configured readers.

@@ -62,10 +62,14 @@ func TestKernelProvisioning(t *testing.T) {
 		}
 		forbidden("secret", kernel.Get(ctx, key, &corev1.Secret{}))
 		forbidden("role binding", kernel.Get(ctx, key, &rbacv1.RoleBinding{}))
-		forbidden("create workload", kernel.Create(ctx, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "other", Namespace: key.Namespace}}))
+		if err := kernel.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "settings", Namespace: key.Namespace}}); err != nil {
+			t.Fatal(err)
+		}
+		forbidden("create claim", kernel.Create(ctx, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "other", Namespace: key.Namespace}}))
 	}
 	for _, pair := range [][2]string{{"tac-freshone", "tac-freshtwo"}, {"tac-freshtwo", "tac-freshone"}} {
 		k := account(pair[0], "kernel")
+		forbidden("other fleet config", k.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "other", Namespace: pair[1] + "-" + tid}}))
 		forbidden("other fleet request", k.Create(ctx, newTenantNamespace(pair[1], "abcdefgh", "abcdefgh")))
 		forbidden("other fleet claim", k.Get(ctx, client.ObjectKey{Namespace: pair[1] + "-" + tid, Name: "stratum"}, &corev1.PersistentVolumeClaim{}))
 	}
